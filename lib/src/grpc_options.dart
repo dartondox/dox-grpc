@@ -23,7 +23,8 @@ class GrpcOptions {
   final bool gzipResponses;
 
   /// End a call that has no message in or out for this long, with
-  /// `DEADLINE_EXCEEDED`. Default 5 minutes. Without a limit, a quiet
+  /// `DEADLINE_EXCEEDED`. The check runs once per this time, so a quiet
+  /// call ends after one to two times this value. Default 5 minutes. Without a limit, a quiet
   /// client can hold a call (and its memory) forever: one that never
   /// reads the answer, or a request that never ends. Envoy also closes a
   /// stream idle for 5 minutes by default.

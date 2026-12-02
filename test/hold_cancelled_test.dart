@@ -172,6 +172,16 @@ class CountEcho extends SlowEcho {
   }
 }
 
+/// Gives the same single-subscription stream to each call: the second
+/// call can not listen to it.
+class SharedStreamEcho extends SlowEcho {
+  final StreamController<EchoReply> _shared = StreamController<EchoReply>();
+
+  @override
+  Stream<EchoReply> serverStream(ServiceCall call, EchoRequest request) =>
+      _shared.stream;
+}
+
 /// Records the reports. [fail] makes the report itself throw.
 class RecordingHandler extends ExceptionHandler {
   RecordingHandler({this.fail = false});
@@ -358,6 +368,25 @@ void main() {
     );
   }
 
+  test(
+    'a server stream that can not be listened to ends with INTERNAL',
+    () async {
+      SharedStreamEcho service = SharedStreamEcho();
+      RecordingHandler errors = RecordingHandler();
+      unawaited(start(service, FakeStream(), 'ServerStream', errors: errors));
+      await settle();
+      FakeStream second = FakeStream();
+      await start(
+        service,
+        second,
+        'ServerStream',
+        errors: errors,
+      ).timeout(const Duration(seconds: 5));
+      expect(second.sent['grpc-status'], '13');
+      expect(errors.reported, hasLength(1));
+    },
+  );
+
   test('a call past its deadline sends the status after its handler', () async {
     SlowEcho service = SlowEcho();
     FakeStream stream = FakeStream(<String, String>{'grpc-timeout': '100m'});
@@ -386,7 +415,8 @@ void main() {
       );
       await service.started.future;
 
-      await settle(200);
+      // a quiet call ends after one to two times the idle timeout
+      await settle(350);
       expect(events, isEmpty, reason: 'the handler still runs');
 
       service.release.complete();

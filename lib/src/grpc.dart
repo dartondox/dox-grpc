@@ -130,7 +130,8 @@ class GrpcServiceRoute {
   /// Completes when the call ended. The call sends the answer itself.
   Future<void> handle(DoxRequest req) {
     HttpRequest raw = req.httpRequest;
-    if (!isGrpcType(raw.headers.value(HttpHeaders.contentTypeHeader))) {
+    // Dox parsed the content type already: no second header lookup
+    if (!isGrpcContentType(req.contentType)) {
       throw HttpStatusException(
         HttpStatus.unsupportedMediaType,
         message: 'content-type must be application/grpc',
@@ -158,9 +159,18 @@ class GrpcServiceRoute {
     return call.run();
   }
 
+  /// like [isGrpcType], for a parsed content type
+  static bool isGrpcContentType(ContentType? type) {
+    if (type == null) return false;
+    String sub = type.subType;
+    return type.primaryType == 'application' &&
+        (sub == 'grpc' || sub == 'grpc+proto');
+  }
+
   /// `application/grpc` or `application/grpc+proto`, with any parameters
   static bool isGrpcType(String? value) {
     if (value == null) return false;
+    if (value == 'application/grpc') return true;
     String type = value.split(';').first.trim().toLowerCase();
     return type == 'application/grpc' || type == 'application/grpc+proto';
   }
