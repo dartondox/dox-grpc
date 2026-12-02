@@ -405,28 +405,31 @@ class GrpcCall implements ServiceCall {
   void _startSingle() {
     ServiceMethod<dynamic, dynamic> method = _method!;
     _singleRunning = true;
-    dynamic result;
     try {
       Future<dynamic> request = RequestFuture.of(method).value(_single);
       _single = null;
       // a dynamic call: Function.apply is a slow runtime call in AOT
-      result = (method.handler as dynamic)(this, request);
+      dynamic result = (method.handler as dynamic)(this, request);
+      if (method.streamingResponse) {
+        _singleRunning = false;
+        // a stream that was listened to already throws here: the call
+        // still ends, with INTERNAL
+        _responses = (result as Stream<dynamic>).listen(
+          _onMessage,
+          onError: _onMethodError,
+          onDone: _onMethodDone,
+          cancelOnError: true,
+        );
+        return;
+      }
+      (result as Future<dynamic>).then(
+        _onSingleAnswer,
+        onError: _onSingleError,
+      );
     } catch (error, stackTrace) {
       _singleRunning = false;
       _onMethodError(error, stackTrace);
-      return;
     }
-    if (method.streamingResponse) {
-      _singleRunning = false;
-      _responses = (result as Stream<dynamic>).listen(
-        _onMessage,
-        onError: _onMethodError,
-        onDone: _onMethodDone,
-        cancelOnError: true,
-      );
-      return;
-    }
-    (result as Future<dynamic>).then(_onSingleAnswer, onError: _onSingleError);
   }
 
   void _onSingleAnswer(dynamic message) {
