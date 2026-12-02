@@ -881,6 +881,11 @@ class _RequestGate implements StreamSubscription<Uint8List> {
 /// How: a `Future<Q>` that failed is made once per method, from the
 /// `StreamController<Q>` of the method. Its `catchError` gives a new
 /// `Future<Q>` with the value that the error handler returns.
+///
+/// All of this runs in the root zone. An error does not go from one error
+/// zone to another (Dox serves each port in its own zone), so a
+/// `catchError` from another zone would never run, and the call would
+/// hang. The value future that it gives goes to any zone.
 class RequestFuture {
   RequestFuture._(this._failed);
 
@@ -889,14 +894,22 @@ class RequestFuture {
 
   /// the maker for [method], made on first use
   static RequestFuture of(ServiceMethod<dynamic, dynamic> method) {
-    return _cache[method] ??= RequestFuture._(_failedFuture(method));
+    return _cache[method] ??= RequestFuture._(
+      Zone.root.runUnary(_failedFuture, method),
+    );
   }
 
   final Future<dynamic> _failed;
 
   /// a `Future<Q>` that completes with [message]
   Future<dynamic> value(Object? message) {
-    return _failed.catchError(_Value(message).give);
+    _Value value = _Value(message);
+    if (identical(Zone.current, Zone.root)) return value.from(_failed);
+    return Zone.root.runBinary(_from, value, _failed);
+  }
+
+  static Future<dynamic> _from(_Value value, Future<dynamic> failed) {
+    return value.from(failed);
   }
 
   static Future<dynamic> _failedFuture(ServiceMethod<dynamic, dynamic> method) {
@@ -915,4 +928,7 @@ class _Value {
   final Object? message;
 
   Object? give(Object _) => message;
+
+  /// a `Future<Q>` with [message], from the failed `Future<Q>` [failed]
+  Future<dynamic> from(Future<dynamic> failed) => failed.catchError(give);
 }
