@@ -34,6 +34,11 @@ class NativeGrpcStream {
   /// A client reset ends it with an [HttpException].
   Stream<Uint8List> get body => _request;
 
+  /// The whole body, when it came with the request (the native server
+  /// does this for a body of one DATA frame, the usual unary call). Else
+  /// null: listen to [body].
+  Uint8List? get wholeBody => _request.isStreamed ? null : _request.body;
+
   /// Completes once, when the client is gone (it reset the stream or the
   /// connection died) before the answer was sent. Never completes for an
   /// answer that ends normally.
@@ -50,11 +55,33 @@ class NativeGrpcStream {
     _response.trailers.set(name, value);
   }
 
-  /// Starts the answer with [status] and the headers set so far.
-  void start(int status) {
+  /// the gRPC head and the OK trailer, encoded once: each call sends them
+  static final HeaderLines _head = HeaderLines(const <String, String>{
+    HttpHeaders.contentTypeHeader: 'application/grpc',
+    'grpc-accept-encoding': 'identity,gzip',
+  });
+  static final HeaderLines _gzipHead = HeaderLines(const <String, String>{
+    HttpHeaders.contentTypeHeader: 'application/grpc',
+    'grpc-accept-encoding': 'identity,gzip',
+    'grpc-encoding': 'gzip',
+  });
+  static final HeaderLines _ok = HeaderLines(const <String, String>{
+    'grpc-status': '0',
+  });
+
+  /// Starts the answer with [status], the gRPC content type and
+  /// `grpc-accept-encoding` (and `grpc-encoding: gzip` when [gzip]), and
+  /// the headers set so far.
+  void start(int status, {bool gzip = false}) {
     _response.statusCode = status;
-    // the server presets text/plain, gRPC sets its own type
+    // the server presets text/plain: the lines replace it
     _response.headers.removeAll(HttpHeaders.contentLengthHeader);
+    _response.headerLines = gzip ? _gzipHead : _head;
+  }
+
+  /// Ends with `grpc-status: 0`, after the trailers set so far.
+  void setOkTrailer() {
+    _response.trailerLines = _ok;
   }
 
   /// Adds body bytes. They go out on [flush] or at the end.

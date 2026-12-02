@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Faster: one timer per idle timeout checks all calls of the isolate. Before, each call had its own timer. The create and the cancel of a timer cost more than a small call. The idle rule does not change: a quiet call ends after one to two times `GrpcOptions.idleTimeout`.
+- Faster: the head of a call (`content-type`, `grpc-accept-encoding`) and the `grpc-status: 0` trailer are encoded one time, with `HeaderLines` of `dox_http_native`. A call does not copy the default response headers any more. This needs the `dox_http_native` version with `HeaderLines`.
+- Faster: when the native server gives a unary request with its whole body, the call reads the message immediately. It makes no body subscription.
+- On a local test with 2 server cores (h2load, 1,024 connections), these changes take a unary call from approximately 148,000 to 228,000 calls a second. tonic did approximately 226,000 and grpc-go approximately 201,000 on the same test.
+- Changed: a handler can not set the `grpc-accept-encoding` and `grpc-encoding` headers. The call sets them.
 - Faster unary calls. A method with one request message now calls its handler directly. It makes no request stream, no answer stream and no subscription. On a local test with 2 server cores (h2load, 1,024 connections), a unary call goes from approximately 75,000 to 170,000 calls a second. The answers, the status codes and the order of the events do not change.
 - Faster: a call makes `clientMetadata`, `headers` and `trailers` only when you read them. A call that ends with `OK` and has no trailers of its own makes no status map. Each call has a maximum of one idle timer, and a message does not start a new timer.
 - Changed: a call with no message in or out now ends after one to two times `GrpcOptions.idleTimeout`. Before, it ended after exactly this time. The default stays 5 minutes.

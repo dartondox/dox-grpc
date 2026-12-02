@@ -8,6 +8,7 @@ import 'package:dox_grpc/src/generated/google/rpc/status.pb.dart' as rpc;
 import 'package:dox_grpc/src/grpc.dart';
 import 'package:dox_grpc/src/grpc_options.dart';
 import 'package:dox_grpc/src/grpc_status.dart';
+import 'package:dox_grpc/src/idle_watch.dart';
 import 'package:dox_grpc/src/native_stream.dart';
 import 'package:dox_grpc/src/wire.dart';
 import 'package:grpc/grpc.dart' show GrpcError, ServerInterceptor;
@@ -17,7 +18,7 @@ import 'package:protobuf/well_known_types/google/protobuf/any.pb.dart';
 
 /// One gRPC call: reads the request messages, runs the service method,
 /// and writes the answer with its status in the trailers.
-class GrpcCall implements ServiceCall {
+class GrpcCall extends IdleEntry implements ServiceCall {
   GrpcCall(
     this._stream,
     this._service,
@@ -68,7 +69,6 @@ class GrpcCall implements ServiceCall {
   /// [_cancel]).
   static const Duration _deadlineSlack = Duration(milliseconds: 50);
   Timer? _timer;
-  Timer? _idleTimer;
   bool _timedOut = false;
   bool _canceled = false;
 
@@ -205,6 +205,21 @@ class GrpcCall implements ServiceCall {
     }
 
     _touch();
+    Uint8List? whole = _stream.wholeBody;
+    if (whole != null && !method.streamingRequest) {
+      // The usual unary call: the body came whole with the request. No
+      // body stream, the handler starts now.
+      try {
+        _service.$onMetadata(this);
+      } catch (error, stackTrace) {
+        _endWith(_toException(error, stackTrace));
+        return _finished.future;
+      }
+      if (_ended) return _finished.future;
+      if (whole.isNotEmpty) _onPart(whole);
+      _onBodyDone();
+      return _finished.future;
+    }
     StreamSubscription<Uint8List> incoming = _incoming = _stream.body.listen(
       _onPart,
       onError: _onBodyError,
@@ -313,10 +328,10 @@ class GrpcCall implements ServiceCall {
     if (_ended) return;
     if (_queued.isNotEmpty && !_holding) {
       _holding = true;
-      _incoming!.pause();
+      _incoming?.pause();
     } else if (_queued.isEmpty && _holding) {
       _holding = false;
-      _incoming!.resume();
+      _incoming?.resume();
     }
   }
 
@@ -471,35 +486,21 @@ class GrpcCall implements ServiceCall {
     );
   }
 
-  /// Restarts the idle timer. Called on each message in or out.
-  ///
-  /// It only marks the call: a Timer or a clock read for each message
-  /// would cost more than a small call. The one timer of the call starts
-  /// again when it finds the mark, so a quiet call ends after one to two
-  /// times the idle timeout.
+  /// Marks the call as active. Called on each message in or out. The
+  /// first call adds it to the shared [IdleWatch] of its idle timeout.
   void _touch() {
+    if (touched) return;
     Duration? idle = _options.idleTimeout;
     if (idle == null || _ended) return;
-    if (_idleTimer == null) {
-      _idleTimer = Timer(idle, _onIdleTimer);
-    } else {
-      _touched = true;
-    }
+    IdleWatch.of(idle).add(this);
+    touched = true;
   }
 
-  /// a message went in or out since the idle timer started
-  bool _touched = false;
+  /// the zone of the call: the idle end runs in it
+  final Zone _zone = Zone.current;
 
-  void _onIdleTimer() {
-    _idleTimer = null;
-    if (_ended) return;
-    if (_touched) {
-      _touched = false;
-      _idleTimer = Timer(_options.idleTimeout!, _onIdleTimer);
-      return;
-    }
-    _onIdle();
-  }
+  @override
+  void idleFired() => _zone.runGuarded(_onIdle);
 
   void _onIdle() {
     if (_ended) return;
@@ -575,10 +576,7 @@ class GrpcCall implements ServiceCall {
   /// the status, headers and the default response headers
   void _writeHead() {
     _headWritten = true;
-    _stream.start(HttpStatus.ok);
-    _stream.setHeader(HttpHeaders.contentTypeHeader, 'application/grpc');
-    _stream.setHeader('grpc-accept-encoding', 'identity,gzip');
-    if (_gzipResponses) _stream.setHeader('grpc-encoding', 'gzip');
+    _stream.start(HttpStatus.ok, gzip: _gzipResponses);
     _headers?.forEach(_setCustomHeader);
     _headers = null;
     _headersSent = true;
@@ -589,7 +587,13 @@ class GrpcCall implements ServiceCall {
   /// and it still ends with its own status.
   void _setCustomHeader(String name, String value) {
     String lower = name.toLowerCase();
-    if (lower.startsWith(':') || lower == 'content-type') return;
+    // the head lines have these: the call sets them, not the handler
+    if (lower.startsWith(':') ||
+        lower == 'content-type' ||
+        lower == 'grpc-accept-encoding' ||
+        lower == 'grpc-encoding') {
+      return;
+    }
     try {
       _stream.setHeader(lower, value);
     } catch (error, stackTrace) {
@@ -627,7 +631,7 @@ class GrpcCall implements ServiceCall {
     if (_ended) return;
     _ended = true;
     _timer?.cancel();
-    _idleTimer?.cancel();
+    IdleWatch.remove(this);
 
     String? message = error.message;
     Map<String, String>? custom = _trailers;
@@ -687,6 +691,8 @@ class GrpcCall implements ServiceCall {
     try {
       if (trailers == null) {
         // the client is gone: no status
+      } else if (_headWritten && identical(trailers, _okStatus)) {
+        _stream.setOkTrailer();
       } else if (_headWritten) {
         trailers.forEach(_setCustomTrailer);
       } else {
@@ -745,7 +751,7 @@ class GrpcCall implements ServiceCall {
       _timedOut = true;
     }
     _timer?.cancel();
-    _idleTimer?.cancel();
+    IdleWatch.remove(this);
     // the request stream is already closed when the client sent all its
     // messages before it left
     StreamController<dynamic>? requests = _requests;

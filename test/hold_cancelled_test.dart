@@ -53,7 +53,14 @@ class FakeStream implements NativeGrpcStream {
   void setTrailer(String name, String value) => sent[name] = value;
 
   @override
-  void start(int status) {}
+  void start(int status, {bool gzip = false}) {}
+
+  @override
+  void setOkTrailer() => sent['grpc-status'] = '0';
+
+  /// these tests feed the body in parts, see [input]
+  @override
+  Uint8List? get wholeBody => null;
 
   @override
   void add(List<int> bytes) => events.add('message');
