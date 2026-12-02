@@ -53,9 +53,14 @@ class GrpcCall implements ServiceCall {
   /// completes when the call ended (sent, failed or cancelled)
   final Completer<void> _finished = Completer<void>();
 
-  final Map<String, String> _clientMetadata = <String, String>{};
-  Map<String, String>? _headers = <String, String>{};
-  Map<String, String>? _trailers = <String, String>{};
+  /// made on first use: most calls never read them
+  Map<String, String>? _clientMetadata;
+  Map<String, String>? _headers;
+  Map<String, String>? _trailers;
+
+  /// true once [_headers] / [_trailers] went out: the getters give null
+  bool _headersSent = false;
+  bool _trailersSent = false;
 
   DateTime? _deadline;
 
@@ -88,6 +93,9 @@ class GrpcCall implements ServiceCall {
   /// completes when a single answer that is still on its way ends, see
   /// [_stopAll]
   Completer<void>? _lateAnswer;
+
+  /// true while the Future of a unary handler runs, see [_startSingle]
+  bool _singleRunning = false;
   bool _received = false;
 
   /// the one message of a call with a single request. It goes to the
@@ -113,13 +121,25 @@ class GrpcCall implements ServiceCall {
   StreamSubscription<dynamic>? _responses;
 
   @override
-  Map<String, String> get clientMetadata => _clientMetadata;
+  Map<String, String> get clientMetadata {
+    Map<String, String>? metadata = _clientMetadata;
+    if (metadata != null) return metadata;
+    metadata = _clientMetadata = <String, String>{};
+    _stream.requestHeaders.forEach(_addMetadata);
+    return metadata;
+  }
 
   @override
-  Map<String, String>? get headers => _headers;
+  Map<String, String>? get headers {
+    if (_headersSent) return null;
+    return _headers ??= <String, String>{};
+  }
 
   @override
-  Map<String, String>? get trailers => _trailers;
+  Map<String, String>? get trailers {
+    if (_trailersSent) return null;
+    return _trailers ??= <String, String>{};
+  }
 
   @override
   DateTime? get deadline => _deadline;
@@ -141,7 +161,6 @@ class GrpcCall implements ServiceCall {
   /// Runs the call. Completes when it ended.
   Future<void> run() {
     HttpHeaders requestHeaders = _stream.requestHeaders;
-    requestHeaders.forEach(_addMetadata);
     _requestEncoding = requestHeaders.value('grpc-encoding')?.toLowerCase();
     _gzipResponses =
         _options.gzipResponses &&
@@ -154,7 +173,7 @@ class GrpcCall implements ServiceCall {
     ServiceMethod<dynamic, dynamic>? method = _method;
     // a missing `te` is fine. When it is there, it must be `trailers`.
     String? te = requestHeaders.value('te');
-    if (te != null && te.toLowerCase() != 'trailers') {
+    if (te != null && te != 'trailers' && te.toLowerCase() != 'trailers') {
       _endWith(
         GrpcException(GrpcStatus.internal, 'The te header must be trailers'),
       );
@@ -191,6 +210,16 @@ class GrpcCall implements ServiceCall {
       onError: _onBodyError,
       onDone: _onBodyDone,
     );
+    if (!method.streamingRequest) {
+      // One request message: no request stream. The handler starts when
+      // the client is done, see [_startSingle].
+      try {
+        _service.$onMetadata(this);
+      } catch (error, stackTrace) {
+        _endWith(_toException(error, stackTrace));
+      }
+      return _finished.future;
+    }
     // read only when the method listens to its requests
     incoming.pause();
     // the gate tells us when the handler reads again, see [_pump]
@@ -239,7 +268,7 @@ class GrpcCall implements ServiceCall {
         name == 'te') {
       return;
     }
-    _clientMetadata[name] = values.join(',');
+    _clientMetadata![name] = values.join(',');
   }
 
   /// One part of the body. The frames go to [_queued] and [_pump] hands
@@ -362,10 +391,57 @@ class GrpcCall implements ServiceCall {
       _failRequest(
         GrpcException(GrpcStatus.unimplemented, 'No request received'),
       );
+    } else if (!_method!.streamingRequest) {
+      _startSingle();
     } else {
-      if (!_method!.streamingRequest) _requests!.add(_single);
       _requests!.close();
     }
+  }
+
+  /// Runs the handler of a method with one request message. The generated
+  /// handler takes a `Future<Q>` of the request type `Q`. A unary answer
+  /// is a Future and is handled without a stream; a server stream is
+  /// listened to like in the streaming path.
+  void _startSingle() {
+    ServiceMethod<dynamic, dynamic> method = _method!;
+    _singleRunning = true;
+    dynamic result;
+    try {
+      Future<dynamic> request = RequestFuture.of(method).value(_single);
+      _single = null;
+      // a dynamic call: Function.apply is a slow runtime call in AOT
+      result = (method.handler as dynamic)(this, request);
+    } catch (error, stackTrace) {
+      _singleRunning = false;
+      _onMethodError(error, stackTrace);
+      return;
+    }
+    if (method.streamingResponse) {
+      _singleRunning = false;
+      _responses = (result as Stream<dynamic>).listen(
+        _onMessage,
+        onError: _onMethodError,
+        onDone: _onMethodDone,
+        cancelOnError: true,
+      );
+      return;
+    }
+    (result as Future<dynamic>).then(_onSingleAnswer, onError: _onSingleError);
+  }
+
+  void _onSingleAnswer(dynamic message) {
+    if (_lateAnswer != null) return _onLateDone();
+    _onMessage(message);
+    // a message that fails (eg. too big) ended the call, see [_stopAll]
+    if (_lateAnswer != null) return _onLateDone();
+    _singleRunning = false;
+    _onMethodDone();
+  }
+
+  void _onSingleError(Object error, StackTrace stackTrace) {
+    if (_lateAnswer != null) return _onLateError(error, stackTrace);
+    _singleRunning = false;
+    _onMethodError(error, stackTrace);
   }
 
   /// The request side failed (a bad message, an early end). The handler
@@ -393,11 +469,33 @@ class GrpcCall implements ServiceCall {
   }
 
   /// Restarts the idle timer. Called on each message in or out.
+  ///
+  /// It only marks the call: a Timer or a clock read for each message
+  /// would cost more than a small call. The one timer of the call starts
+  /// again when it finds the mark, so a quiet call ends after one to two
+  /// times the idle timeout.
   void _touch() {
     Duration? idle = _options.idleTimeout;
     if (idle == null || _ended) return;
-    _idleTimer?.cancel();
-    _idleTimer = Timer(idle, _onIdle);
+    if (_idleTimer == null) {
+      _idleTimer = Timer(idle, _onIdleTimer);
+    } else {
+      _touched = true;
+    }
+  }
+
+  /// a message went in or out since the idle timer started
+  bool _touched = false;
+
+  void _onIdleTimer() {
+    _idleTimer = null;
+    if (_ended) return;
+    if (_touched) {
+      _touched = false;
+      _idleTimer = Timer(_options.idleTimeout!, _onIdleTimer);
+      return;
+    }
+    _onIdle();
   }
 
   void _onIdle() {
@@ -480,6 +578,7 @@ class GrpcCall implements ServiceCall {
     if (_gzipResponses) _stream.setHeader('grpc-encoding', 'gzip');
     _headers?.forEach(_setCustomHeader);
     _headers = null;
+    _headersSent = true;
   }
 
   /// A header the native server refuses (eg. a value with a non-ASCII
@@ -527,20 +626,20 @@ class GrpcCall implements ServiceCall {
     _timer?.cancel();
     _idleTimer?.cancel();
 
-    Map<String, String> trailers = <String, String>{
-      ...?_trailers,
-      ...?extra,
-      'grpc-status': '${error.status.code}',
-    };
-    _trailers = null;
     String? message = error.message;
-    if (message != null && message.isNotEmpty) {
-      trailers['grpc-message'] = GrpcWire.percentEncode(message);
+    Map<String, String>? custom = _trailers;
+    _trailers = null;
+    _trailersSent = true;
+    if (error.status.code == 0 &&
+        (custom == null || custom.isEmpty) &&
+        extra == null &&
+        (message == null || message.isEmpty) &&
+        error.details.isEmpty) {
+      // the usual end: no map to build
+      _status = _okStatus;
+    } else {
+      _status = _statusOf(error, custom, extra);
     }
-    if (error.details.isNotEmpty) {
-      trailers['grpc-status-details-bin'] = _details(error);
-    }
-    _status = trailers;
     if (_canceled) {
       // past the deadline (or idle): the status waits for the handler, so
       // the native server counts the call until the handler really ended
@@ -549,6 +648,30 @@ class GrpcCall implements ServiceCall {
     }
     _finish(null);
     _stopAll();
+  }
+
+  static const Map<String, String> _okStatus = <String, String>{
+    'grpc-status': '0',
+  };
+
+  Map<String, String> _statusOf(
+    GrpcException error,
+    Map<String, String>? custom,
+    Map<String, String>? extra,
+  ) {
+    Map<String, String> trailers = <String, String>{
+      ...?custom,
+      ...?extra,
+      'grpc-status': '${error.status.code}',
+    };
+    String? message = error.message;
+    if (message != null && message.isNotEmpty) {
+      trailers['grpc-message'] = GrpcWire.percentEncode(message);
+    }
+    if (error.details.isNotEmpty) {
+      trailers['grpc-status-details-bin'] = _details(error);
+    }
+    return trailers;
   }
 
   /// Sends [_status] (when set) and ends the answer.
@@ -637,6 +760,11 @@ class GrpcCall implements ServiceCall {
     if (requests != null && !requests.isClosed) requests.close();
     _queued.clear();
     _incoming?.cancel();
+    if (_singleRunning && !_handlerDone) {
+      // a unary answer is still on its way: wait for it, see
+      // [_onSingleAnswer]
+      return (_lateAnswer = Completer<void>()).future;
+    }
     StreamSubscription<dynamic>? responses = _responses;
     if (responses == null || _handlerDone) return null;
     if (_method!.streamingResponse) {
@@ -744,4 +872,47 @@ class _RequestGate implements StreamSubscription<Uint8List> {
 
   @override
   Future<E> asFuture<E>([E? futureValue]) => _inner.asFuture(futureValue);
+}
+
+/// Makes a `Future<Q>` for the request type `Q` of a method. `Q` is only
+/// known at run time, and the generated handler of a unary method takes a
+/// `Future<Q>`: a `Future<dynamic>` fails its type check.
+///
+/// How: a `Future<Q>` that failed is made once per method, from the
+/// `StreamController<Q>` of the method. Its `catchError` gives a new
+/// `Future<Q>` with the value that the error handler returns.
+class RequestFuture {
+  RequestFuture._(this._failed);
+
+  static final Map<ServiceMethod<dynamic, dynamic>, RequestFuture> _cache =
+      Map<ServiceMethod<dynamic, dynamic>, RequestFuture>.identity();
+
+  /// the maker for [method], made on first use
+  static RequestFuture of(ServiceMethod<dynamic, dynamic> method) {
+    return _cache[method] ??= RequestFuture._(_failedFuture(method));
+  }
+
+  final Future<dynamic> _failed;
+
+  /// a `Future<Q>` that completes with [message]
+  Future<dynamic> value(Object? message) {
+    return _failed.catchError(_Value(message).give);
+  }
+
+  static Future<dynamic> _failedFuture(ServiceMethod<dynamic, dynamic> method) {
+    StreamSubscription<void> none = const Stream<void>.empty().listen(null);
+    StreamController<dynamic> typed = method.createRequestStream(none);
+    Future<dynamic> first = typed.stream.first;
+    typed.close();
+    first.ignore();
+    return first;
+  }
+}
+
+class _Value {
+  _Value(this.message);
+
+  final Object? message;
+
+  Object? give(Object _) => message;
 }

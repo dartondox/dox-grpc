@@ -386,7 +386,8 @@ void main() {
       );
       await service.started.future;
 
-      await settle(200);
+      // a quiet call ends after one to two times the idle timeout
+      await settle(350);
       expect(events, isEmpty, reason: 'the handler still runs');
 
       service.release.complete();

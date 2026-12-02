@@ -1,3 +1,9 @@
+## Unreleased
+
+- Faster unary calls. A method with one request message now calls its handler directly. It makes no request stream, no answer stream and no subscription. On a local test with 2 server cores (h2load, 1,024 connections), a unary call goes from approximately 75,000 to 170,000 calls a second. The answers, the status codes and the order of the events do not change.
+- Faster: a call makes `clientMetadata`, `headers` and `trailers` only when you read them. A call that ends with `OK` and has no trailers of its own makes no status map. Each call has a maximum of one idle timer, and a message does not start a new timer.
+- Changed: a call with no message in or out now ends after one to two times `GrpcOptions.idleTimeout`. Before, it ended after exactly this time. The default stays 5 minutes.
+
 ## 0.0.2
 
 - The router file that `dox grpc:install` writes no longer says to keep `Route.middleware` out. A service can go inside `Route.middleware`, after the health service.
