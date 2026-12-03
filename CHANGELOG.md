@@ -1,4 +1,4 @@
-## Unreleased
+## 0.0.3
 
 - Faster: one timer per idle timeout checks all calls of the isolate. Before, each call had its own timer. The create and the cancel of a timer cost more than a small call. The idle rule does not change: a quiet call ends after one to two times `GrpcOptions.idleTimeout`.
 - Faster: the head of a call (`content-type`, `grpc-accept-encoding`) and the `grpc-status: 0` trailer are encoded one time, with `HeaderLines` of `dox_http_native`. A call does not copy the default response headers any more. This needs the `dox_http_native` version with `HeaderLines`.
