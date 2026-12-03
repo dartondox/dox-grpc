@@ -3,6 +3,7 @@
 // ci/interop.sh.
 //
 //   dart run test/interop/server.dart --port 10000 --isolates 2
+//   dart run test/interop/server.dart --port 10000 --tls cert.pem key.pem
 
 import 'dart:async';
 import 'dart:math';
@@ -178,17 +179,24 @@ class InteropRouter extends Router {
 Future<void> main(List<String> args) async {
   int port = int.parse(_arg(args, '--port') ?? '10000');
   int isolates = int.parse(_arg(args, '--isolates') ?? '1');
+  // --tls <cert.pem> <key.pem>: HTTPS only, HTTP/2 by ALPN
+  int t = args.indexOf('--tls');
+  TlsOptions? tls = t >= 0 && t + 2 < args.length
+      ? TlsOptions(certificatePath: args[t + 1], keyPath: args[t + 2])
+      : null;
   Dox().initialize(
     AppConfig(
       appKey: 'interop-test-key-not-a-secret-00',
       serverPort: port,
       totalIsolate: isolates,
       http2: true,
+      tls: tls,
       routers: <Router>[InteropRouter()],
     ),
   );
   await Dox().startServer();
-  print('interop server on port $port, $isolates isolate(s)');
+  String scheme = tls == null ? 'h2c' : 'TLS';
+  print('interop server on port $port ($scheme), $isolates isolate(s)');
 }
 
 String? _arg(List<String> args, String name) {
