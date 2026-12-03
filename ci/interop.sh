@@ -7,8 +7,14 @@
 #                           the health sync between isolates (ISOLATES=2)
 #   ci/interop.sh nginx     interop client through nginx (grpc_pass)
 #   ci/interop.sh caddy     interop client through Caddy (h2c)
+#   ci/interop.sh tls       interop client straight to Dox over TLS (a
+#                           self-signed certificate made here, ALPN h2)
 #
-# Needs: the Dart deps (dart pub get), Docker for the proxies, and the
+# direct and tls also run the soak cases (rpc_soak, channel_soak): many
+# calls on one connection, and one new connection per call.
+#
+# Needs: the Dart deps (dart pub get), Docker for the proxies, openssl for
+# tls, and the
 # tools in PATH or set here:
 #   INTEROP_CLIENT  grpc-go interop client:
 #                   go install google.golang.org/grpc/interop/client@v1.85.0
@@ -25,7 +31,7 @@
 # started.
 set -euo pipefail
 
-mode=${1:?usage: ci/interop.sh direct|grpcurl|nginx|caddy}
+mode=${1:?usage: ci/interop.sh direct|grpcurl|nginx|caddy|tls}
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
@@ -43,6 +49,15 @@ all_cases="empty_unary large_unary client_streaming server_streaming
 ping_pong empty_stream timeout_on_sleeping_server cancel_after_begin
 cancel_after_first_response status_code_and_message special_status_message
 custom_metadata unimplemented_method unimplemented_service"
+# 200 calls each, with the default sizes of large_unary (271828 bytes up,
+# 314159 down). channel_soak opens a new connection for each call.
+soak_cases="rpc_soak channel_soak"
+soak_args=(--soak_iterations=200 --soak_overall_timeout_seconds=120)
+
+# plaintext (h2c) unless mode tls sets them
+client_tls=(--use_tls=false)
+grpcurl_tls=(-plaintext)
+server_tls=()
 
 server_pid=
 container=
@@ -56,7 +71,7 @@ cleanup() {
 trap cleanup EXIT
 
 health() {
-  "$grpcurl" -plaintext -max-time 5 -import-path protos \
+  "$grpcurl" "${grpcurl_tls[@]}" -max-time 5 -import-path protos \
     -proto grpc/health/v1/health.proto "$@" grpc.health.v1.Health/Check
 }
 
@@ -77,13 +92,15 @@ wait_ready() {
   exit 1
 }
 
-# runs the interop cases $2 against host:port $1
+# runs the interop cases $2 against host:port $1, with more client args
+# after them
 run_cases() {
-  local target=$1 failed=0
-  for c in $2; do
-    if timeout 60 "$client" --server_host="${target%:*}" \
-      --server_port="${target#*:}" --use_tls=false --test_case="$c" \
-      >"$work/case.log" 2>&1; then
+  local target=$1 cases=$2 failed=0
+  shift 2
+  for c in $cases; do
+    if timeout 180 "$client" --server_host="${target%:*}" \
+      --server_port="${target#*:}" "${client_tls[@]}" --test_case="$c" \
+      "$@" >"$work/case.log" 2>&1; then
       echo "PASS $c"
     else
       echo "FAIL $c"
@@ -94,14 +111,28 @@ run_cases() {
   return $failed
 }
 
+if [ "$mode" = tls ]; then
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$work/key.pem" -out "$work/cert.pem" -days 1 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost 2>/dev/null
+  server_tls=(--tls "$work/cert.pem" "$work/key.pem")
+  # --use_test_ca: else grpc-go does not read --ca_file
+  client_tls=(--use_tls=true --use_test_ca=true --ca_file="$work/cert.pem"
+    --server_host_override=localhost)
+  grpcurl_tls=(-cacert "$work/cert.pem" -servername localhost)
+fi
+
 dart run test/interop/server.dart --port $port --isolates "$isolates" \
-  >"$work/server.log" 2>&1 &
+  "${server_tls[@]}" >"$work/server.log" 2>&1 &
 server_pid=$!
 wait_ready 127.0.0.1:$port
 
 case $mode in
-direct)
-  run_cases 127.0.0.1:$port "$all_cases"
+direct | tls)
+  failed=0
+  run_cases 127.0.0.1:$port "$all_cases" || failed=1
+  run_cases 127.0.0.1:$port "$soak_cases" "${soak_args[@]}" || failed=1
+  exit $failed
   ;;
 grpcurl)
   test_proto=(-plaintext -max-time 10 -import-path test/interop/protos

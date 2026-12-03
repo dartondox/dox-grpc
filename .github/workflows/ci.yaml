@@ -36,7 +36,8 @@ jobs:
 
 
   # Real gRPC tools against a Dox server: the grpc-go interop client
-  # (straight and behind nginx and Caddy) and grpcurl. See ci/interop.sh.
+  # (straight, over TLS, and behind nginx and Caddy) and grpcurl. See
+  # ci/interop.sh.
   interop:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -53,6 +54,10 @@ jobs:
             isolates: 1
           - mode: caddy
             isolates: 1
+          # TLS (ALPN h2) with 2 isolates: each new connection of
+          # channel_soak does a full handshake
+          - mode: tls
+            isolates: 2
     name: interop (${{ matrix.mode }})
     env:
       GRPC_GO_VERSION: v1.85.0
