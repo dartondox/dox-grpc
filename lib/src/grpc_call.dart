@@ -37,7 +37,7 @@ class GrpcCall extends IdleEntry implements ServiceCall {
   /// ever for a handler that hangs.
   static const Duration defaultHoldLimit = Duration(seconds: 30);
 
-  final NativeGrpcStream _stream;
+  final GrpcStream _stream;
   final Service _service;
   final Duration _holdLimit;
 

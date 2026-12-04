@@ -20,7 +20,7 @@ import 'generated/echo.pbgrpc.dart';
 final List<String> events = <String>[];
 
 /// The native stream, without a server. It logs the end of the answer.
-class FakeStream implements NativeGrpcStream {
+class FakeStream implements GrpcStream {
   FakeStream([Map<String, String> headers = const <String, String>{}])
     : requestHeaders = FakeHeaders(headers);
 

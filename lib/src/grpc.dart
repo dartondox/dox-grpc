@@ -138,7 +138,7 @@ class GrpcServiceRoute {
       );
     }
     req.takeOverResponse();
-    NativeGrpcStream stream = NativeGrpcStream(raw);
+    GrpcStream stream = GrpcStream(raw);
     if (!stream.isHttp2) {
       stream.reject(
         HttpStatus.httpVersionNotSupported,
