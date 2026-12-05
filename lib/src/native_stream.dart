@@ -11,7 +11,7 @@ import 'package:dox_http_server/dox_http_server.dart';
 abstract interface class GrpcStream {
   /// the stream of [request]: dox_http_native or dox_http_server
   factory GrpcStream(HttpRequest request) => request is DoxHttpRequest
-      ? DartGrpcStream(request)
+      ? DoxGrpcStream(request)
       : NativeGrpcStream(request);
 
   /// true when the client used HTTP/2. gRPC needs it for the trailers.
@@ -68,8 +68,8 @@ abstract interface class GrpcStream {
 
 /// [GrpcStream] on dox_http_server (the pure Dart server). It streams
 /// every gRPC body to the handler: [wholeBody] is null.
-class DartGrpcStream implements GrpcStream {
-  DartGrpcStream(this._request) : _response = _request.response;
+class DoxGrpcStream implements GrpcStream {
+  DoxGrpcStream(this._request) : _response = _request.response;
 
   final DoxHttpRequest _request;
   final DoxHttpResponse _response;
