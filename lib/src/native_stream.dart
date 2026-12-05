@@ -10,7 +10,7 @@ import 'package:dox_http_server/dox_http_server.dart';
 /// a server package is fixed here.
 abstract interface class GrpcStream {
   /// the stream of [request]: dox_http_native or dox_http_server
-  factory GrpcStream(HttpRequest request) => request is DartRequest
+  factory GrpcStream(HttpRequest request) => request is DoxHttpRequest
       ? DartGrpcStream(request)
       : NativeGrpcStream(request);
 
@@ -71,8 +71,8 @@ abstract interface class GrpcStream {
 class DartGrpcStream implements GrpcStream {
   DartGrpcStream(this._request) : _response = _request.response;
 
-  final DartRequest _request;
-  final DartResponse _response;
+  final DoxHttpRequest _request;
+  final DoxHttpResponse _response;
 
   @override
   bool get isHttp2 => _request.protocolVersion == '2.0';
@@ -81,8 +81,7 @@ class DartGrpcStream implements GrpcStream {
   HttpHeaders get requestHeaders => _request.headers;
 
   @override
-  InternetAddress? get remoteAddress =>
-      _request.connectionInfo.remoteAddress;
+  InternetAddress? get remoteAddress => _request.connectionInfo.remoteAddress;
 
   @override
   Stream<Uint8List> get body => _request;
