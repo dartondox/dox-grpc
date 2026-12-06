@@ -56,7 +56,7 @@ class GrpcInstallCommand extends Command {
           '--dart_out=grpc:lib/generated -Iprotos protos/greeter.proto`.',
       'Write a service class that extends `GreeterServiceBase`, and register '
           'it in lib/routes/grpc.dart.',
-      'Read the gRPC docs: https://dartondox.dev/digging-deeper/grpc/',
+      'Read the gRPC docs: https://dartondox.dev/latest/digging-deeper/grpc/',
     ]);
   }
 
