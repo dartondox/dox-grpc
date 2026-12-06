@@ -1,4 +1,4 @@
-## Unreleased
+## 0.0.4
 
 - New: gRPC also works on `dox_http_server`. The call gets its HTTP/2 stream from the server adapter of Dox (`ServerAdapter.grpcStream()`), not from `dox_http_native`. Thus this package does not depend on `dox_http_native` any more. This needs dox_core 3.2.12 and dox_annotation 3.2.2.
 - Changed: on a server with no HTTP/2 (for example the `dart:io` server), a gRPC request gets `505` with a short text. Before, it got a gRPC `INTERNAL` error.
