@@ -2,10 +2,10 @@ import 'dart:io';
 
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_core/router/route_data.dart';
+import 'package:dox_core/server/dox_server.dart';
 import 'package:dox_grpc/src/grpc_call.dart';
 import 'package:dox_grpc/src/grpc_options.dart';
 import 'package:dox_grpc/src/grpc_status.dart';
-import 'package:dox_grpc/src/native_stream.dart';
 import 'package:dox_grpc/src/wire.dart';
 import 'package:grpc/grpc.dart' show GrpcError;
 import 'package:grpc/service_api.dart';
@@ -138,12 +138,10 @@ class GrpcServiceRoute {
       );
     }
     req.takeOverResponse();
-    NativeGrpcStream stream = NativeGrpcStream(raw);
-    if (!stream.isHttp2) {
-      stream.reject(
-        HttpStatus.httpVersionNotSupported,
-        'gRPC needs HTTP/2 (set http2: true in the AppConfig)',
-      );
+    // null: the server has no HTTP/2 (eg. dart:io)
+    GrpcStream? stream = DoxServer.adapter.grpcStream(raw);
+    if (stream == null || !stream.isHttp2) {
+      _reject(raw, stream);
       return Future<void>.value();
     }
     Object? name = req.param['method'];
@@ -157,6 +155,17 @@ class GrpcServiceRoute {
       debug: showErrors(),
     );
     return call.run();
+  }
+
+  static void _reject(HttpRequest raw, GrpcStream? stream) {
+    const int status = HttpStatus.httpVersionNotSupported;
+    const String why = 'gRPC needs HTTP/2 (set http2: true in the AppConfig)';
+    if (stream != null) return stream.reject(status, why);
+    raw.response
+      ..statusCode = status
+      ..headers.contentType = ContentType.text
+      ..write(why)
+      ..close();
   }
 
   /// like [isGrpcType], for a parsed content type
