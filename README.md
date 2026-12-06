@@ -2,7 +2,7 @@
 
 A gRPC server for the [Dox](https://dartondox.dev) framework.
 
-You write your services with the classes that `protoc` makes, the same as with `package:grpc`. Dox serves them on its own native HTTP/2 server, on the same port as your HTTP routes. Normal Dox middleware runs before each call, so auth works the same way.
+You write your services with the classes that `protoc` makes, the same as with `package:grpc`. Dox serves them on its HTTP/2 server (the native server or `dox_http_server`), on the same port as your HTTP routes. Normal Dox middleware runs before each call, so auth works the same way.
 
 It supports the 4 call types (unary, server streaming, client streaming, bidi), deadlines, cancel, metadata, gzip, status details and the standard health service.
 

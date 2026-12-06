@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_grpc/src/grpc_call.dart';
 import 'package:dox_grpc/src/grpc_options.dart';
-import 'package:dox_grpc/src/native_stream.dart';
 import 'package:dox_grpc/src/wire.dart';
 import 'package:grpc/service_api.dart';
 import 'package:test/test.dart';
@@ -19,8 +18,8 @@ import 'generated/echo.pbgrpc.dart';
 /// what happened, in order
 final List<String> events = <String>[];
 
-/// The native stream, without a server. It logs the end of the answer.
-class FakeStream implements NativeGrpcStream {
+/// A gRPC stream, without a server. It logs the end of the answer.
+class FakeStream extends GrpcStream {
   FakeStream([Map<String, String> headers = const <String, String>{}])
     : requestHeaders = FakeHeaders(headers);
 
