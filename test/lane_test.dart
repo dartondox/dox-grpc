@@ -122,6 +122,9 @@ void main() {
         serverPort: 0,
         totalIsolate: 1,
         http2: true,
+        // below the gRPC limit (4 MiB): the call must refuse a big
+        // message before the server refuses the body
+        maxBodySize: 1 << 20,
         exceptionHandler: errors,
       ),
     );
@@ -222,6 +225,15 @@ void main() {
       echo.unary(EchoRequest(text: 'badTrailer')),
       throwsA(grpcCode(StatusCode.notFound)),
     );
+  });
+
+  test('a message over the limit is RESOURCE_EXHAUSTED', () async {
+    // 5 MiB comes in many reads: the body comes after the head
+    await expectLater(
+      echo.unary(EchoRequest(text: 'x' * (5 << 20))),
+      throwsA(grpcCode(StatusCode.resourceExhausted)),
+    );
+    expect((await echo.unary(EchoRequest(text: 'after'))).text, 'after');
   });
 
   test('a handler that waits sees the cancel of the client', () async {
