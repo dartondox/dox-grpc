@@ -42,9 +42,11 @@ class Grpc {
   }) {
     GrpcServiceRoute route = GrpcServiceRoute(service, options);
     String path = '/${service.$name}/{method}';
+    // few paths (one per method): the router keeps them
     Route.post(path, route.handle)
         .withoutMiddleware<RequestTimeout>()
-        .renderErrorsWith(GrpcServiceRoute.renderError);
+        .renderErrorsWith(GrpcServiceRoute.renderError)
+        .rememberPaths();
     _checkPath(Route().routes.last.path, path);
     if (Route().fallbacks.any(_isOurFallback)) return;
     Route.fallback(
