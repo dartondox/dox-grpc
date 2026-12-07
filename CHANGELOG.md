@@ -1,3 +1,10 @@
+## Unreleased
+
+- Faster: a unary call that came whole reads its one message in place. It makes no message reader and no frame queue.
+- Faster: the call gets the end of the client from `GrpcStream.onGone()`, with no `Future`.
+- Faster: the route of a service keeps its paths (`Route.rememberPaths()`), so the router finds the method with no scan.
+- This needs the next dox_core and dox_annotation.
+
 ## 0.0.4
 
 - New: gRPC also works on `dox_http_server`. The call gets its HTTP/2 stream from the server adapter of Dox (`ServerAdapter.grpcStream()`), not from `dox_http_native`. Thus this package does not depend on `dox_http_native` any more. This needs dox_core 3.2.12 and dox_annotation 3.2.2.

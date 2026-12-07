@@ -27,7 +27,7 @@ class GrpcCall extends IdleEntry implements ServiceCall {
     required this._request,
     required this._debug,
     this._holdLimit = defaultHoldLimit,
-  }) : _reader = GrpcMessageReader(_options.maxReceiveMessageSize);
+  });
 
   /// How long a status waits for a handler that does not end, after the
   /// deadline or the idle timeout fired. It is the same as `ZOMBIE_WAIT` in
@@ -48,7 +48,12 @@ class GrpcCall extends IdleEntry implements ServiceCall {
 
   /// show the text of unknown errors to the client
   final bool _debug;
-  final GrpcMessageReader _reader;
+
+  /// made on first use: a unary call that came whole needs none
+  late final GrpcMessageReader _reader = GrpcMessageReader(
+    _options.maxReceiveMessageSize,
+  );
+  bool _readerMade = false;
 
   /// completes when the call ended (sent, failed or cancelled)
   final Completer<void> _finished = Completer<void>();
@@ -102,8 +107,8 @@ class GrpcCall extends IdleEntry implements ServiceCall {
   /// message never runs the handler.
   dynamic _single;
 
-  /// frames that wait their turn, see [_pump]
-  final Queue<GrpcFrame> _queued = Queue<GrpcFrame>();
+  /// frames that wait their turn, see [_pump]. Made on first use.
+  late final Queue<GrpcFrame> _queued = Queue<GrpcFrame>();
 
   /// true while [_incoming] is held paused because of [_queued]
   bool _holding = false;
@@ -111,8 +116,11 @@ class GrpcCall extends IdleEntry implements ServiceCall {
   /// true while a pump waits for the next event loop turn
   bool _turnPending = false;
 
-  /// the `grpc-encoding` of the request, lower case
-  String? _requestEncoding;
+  /// the `grpc-encoding` of the request, lower case. Read only for a
+  /// compressed message.
+  late final String? _requestEncoding = _stream.requestHeaders
+      .value('grpc-encoding')
+      ?.toLowerCase();
   bool _gzipResponses = false;
 
   StreamSubscription<Uint8List>? _incoming;
@@ -160,7 +168,6 @@ class GrpcCall extends IdleEntry implements ServiceCall {
   /// Runs the call. Completes when it ended.
   Future<void> run() {
     HttpHeaders requestHeaders = _stream.requestHeaders;
-    _requestEncoding = requestHeaders.value('grpc-encoding')?.toLowerCase();
     _gzipResponses =
         _options.gzipResponses &&
         (requestHeaders.value('grpc-accept-encoding') ?? '')
@@ -197,7 +204,7 @@ class GrpcCall extends IdleEntry implements ServiceCall {
       return _finished.future;
     }
 
-    _stream.gone.then(_onGone);
+    _stream.onGone(_onGoneNow);
     if (timeout != null) {
       _deadline = DateTime.now().add(timeout);
       _timer = Timer(timeout, _onTimeout);
@@ -215,8 +222,10 @@ class GrpcCall extends IdleEntry implements ServiceCall {
         return _finished.future;
       }
       if (_ended) return _finished.future;
-      if (whole.isNotEmpty) _onPart(whole);
-      _onBodyDone();
+      if (!_oneFrame(whole)) {
+        if (whole.isNotEmpty) _onPart(whole);
+        _onBodyDone();
+      }
       return _finished.future;
     }
     StreamSubscription<Uint8List> incoming = _incoming = _stream.body.listen(
@@ -285,11 +294,31 @@ class GrpcCall extends IdleEntry implements ServiceCall {
     _clientMetadata![name] = values.join(',');
   }
 
+  /// The usual unary body: one whole frame. Read in place, with no reader
+  /// and no queue. false when [whole] is not one frame: then the reader
+  /// does it (and gives the errors).
+  bool _oneFrame(Uint8List whole) {
+    if (whole.length < 5 || whole[0] > 1) return false;
+    int length = whole[1] << 24 | whole[2] << 16 | whole[3] << 8 | whole[4];
+    if (whole.length != 5 + length) return false;
+    if (length > _options.maxReceiveMessageSize) return false;
+    _touch();
+    // the body is the call's own: a view, no copy
+    if (!_handleFrame(
+      GrpcFrame(whole[0] == 1, Uint8List.sublistView(whole, 5)),
+    )) {
+      return true;
+    }
+    _startSingle();
+    return true;
+  }
+
   /// One part of the body. The frames go to [_queued] and [_pump] hands
   /// them over. The usual part (one message) is done at once.
   void _onPart(Uint8List part) {
     if (_ended) return;
     _touch();
+    _readerMade = true;
     try {
       _queued.addAll(_reader.add(part));
     } on GrpcException catch (error) {
@@ -397,7 +426,7 @@ class GrpcCall extends IdleEntry implements ServiceCall {
 
   void _onBodyDone() {
     if (_ended) return;
-    if (_reader.hasPartial) {
+    if (_readerMade && _reader.hasPartial) {
       _failRequest(
         GrpcException(GrpcStatus.internal, 'The last message is not whole'),
       );
@@ -473,8 +502,9 @@ class GrpcCall extends IdleEntry implements ServiceCall {
   /// the client reset the stream
   void _onBodyError(Object error) => _cancel();
 
-  /// the client reset the stream or the connection died
-  void _onGone(void _) => _cancel();
+  /// the client reset the stream or the connection died. The server calls
+  /// it in its own zone: the cancel runs in the zone of the call.
+  void _onGoneNow() => _zone.runGuarded(_cancel);
 
   void _onTimeout() {
     if (_ended) return;
@@ -766,7 +796,7 @@ class GrpcCall extends IdleEntry implements ServiceCall {
   Future<void>? _stopAll() {
     StreamController<dynamic>? requests = _requests;
     if (requests != null && !requests.isClosed) requests.close();
-    _queued.clear();
+    if (_readerMade) _queued.clear();
     _incoming?.cancel();
     if (_singleRunning && !_handlerDone) {
       // a unary answer is still on its way: wait for it, see
