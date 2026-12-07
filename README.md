@@ -2,13 +2,13 @@
 
 A gRPC server for the [Dox](https://dartondox.dev) framework.
 
-You write your services with the classes that `protoc` makes, the same as with `package:grpc`. Dox serves them on its HTTP/2 server (the native server or `dox_http_server`), on the same port as your HTTP routes. Normal Dox middleware runs before each call, so auth works the same way.
+You write your services with the classes that the dox_grpc builder makes from your `.proto` files. The classes that `protoc` makes also work, the same as with `package:grpc`. Dox serves them on its HTTP/2 server (the native server or `dox_http_server`), on the same port as your HTTP routes. Normal Dox middleware runs before each call, so auth works the same way.
 
 It supports the 4 call types (unary, server streaming, client streaming, bidi), deadlines, cancel, metadata, gzip, status details and the standard health service.
 
 ## Install
 
-In a Dox app, run this. It adds the package, a sample `.proto` file, a `GrpcRouter` with the health service, and `APP_HTTP2` in `.env`. It never overwrites a file, and it prints the next steps.
+In a Dox app, run this. It adds the package, a sample `.proto` file, `protos/**` in the `build.yaml` sources, a `GrpcRouter` with the health service, and `APP_HTTP2` in `.env`. It never overwrites a file, and it prints the next steps.
 
 ```bash
 dox add grpc
@@ -35,24 +35,69 @@ The port then speaks HTTP/1.1 and HTTP/2 (h2c, no TLS). Put TLS on a proxy in fr
 
 ## Write a service
 
-Make the Dart code from your `.proto` file:
+Put your `.proto` files in the `protos` folder of the app. Add `protos/**` to the sources of `build.yaml` (`dox add grpc` does this for you):
+
+```yaml
+targets:
+  $default:
+    sources:
+      - lib/**
+      - bin/**
+      - test/**
+      - protos/**
+      - pubspec.yaml
+      - $package$
+```
+
+Then make the Dart code:
+
+```bash
+dart run build_runner build
+```
+
+The builder of dox_grpc writes `protos/greeter.proto` to `lib/generated/greeter.pb.dart`, `greeter.pbenum.dart` and `greeter.pbgrpc.dart`. The file names, the class names and the method names are the same as the names that `protoc` gives. You do not need `protoc` or `package:protobuf`.
+
+Extend the generated base class:
+
+```dart
+import 'package:dox_grpc/dox_grpc.dart';
+
+import '../generated/greeter.pbgrpc.dart';
+
+class GreeterService extends GreeterServiceBase {
+  @override
+  HelloReply sayHello(ServiceCall call, HelloRequest request) {
+    return HelloReply(message: 'Hello ${request.name}');
+  }
+}
+```
+
+A unary method can give the answer directly or as a `Future`. If the method has no `await`, give the answer directly. A direct answer is the fastest call.
+
+### Why the builder is faster
+
+The generated messages know their size. The answer is written into one buffer, with no copy. A unary call that comes whole runs the handler immediately, with no stream and no `Future` for each call. On a local test with 2 server cores, this changed a unary call from approximately 523,000 to 1,200,000 calls a second.
+
+### Limits of the builder
+
+- It makes the server code only. It does not make client stubs. For a client, use `protoc` and `package:grpc`.
+- It does not make JSON code (`toProto3Json`), reflection, `Any.pack` or extensions.
+- An `int64` field is a Dart `int`, not an `Int64`.
+- It drops unknown fields. A message that it reads and writes again loses the fields that the `.proto` file does not have.
+- It writes a negative enum value in 10 bytes, as the protobuf spec tells. All readers read it.
+- It does not read proto2 groups or editions.
+
+The well-known types (`google/protobuf/empty.proto`, `timestamp.proto`, `duration.proto`, `wrappers.proto`, `field_mask.proto`, `struct.proto`, `any.proto`) come with dox_grpc. Import them as usual.
+
+### Use protoc
+
+The classes that `protoc` makes also work:
 
 ```bash
 protoc --dart_out=grpc:lib/generated -Iprotos protos/greeter.proto
 ```
 
-Then extend the generated base class:
-
-```dart
-import 'package:dox_grpc/dox_grpc.dart';
-
-class GreeterService extends GreeterServiceBase {
-  @override
-  Future<HelloReply> sayHello(ServiceCall call, HelloRequest request) async {
-    return HelloReply(message: 'Hello ${request.name}');
-  }
-}
-```
+These calls use `package:protobuf` and are slower.
 
 ## Register it
 

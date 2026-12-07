@@ -54,13 +54,9 @@ void main() {
   test('adds the packages, the sample proto and the router', () async {
     await install(<String>[]);
     expect(exitCode, 0);
-    expect(runner.calls, <String>[
-      'pub add dox_grpc',
-      'pub add grpc',
-      'pub add protobuf',
-    ]);
+    expect(runner.calls, <String>['pub add dox_grpc']);
     String proto = read('protos/greeter.proto');
-    expect(proto, contains('protoc --dart_out=grpc:lib/generated'));
+    expect(proto, contains('dart run build_runner build'));
     expect(proto, contains('syntax = "proto3";'));
     expect(proto, contains('package greeter;'));
     expect(proto, contains('service Greeter'));
@@ -73,6 +69,82 @@ void main() {
     expect(router, contains('Grpc.register(HealthService());'));
     expect(router, isNot(contains('prefix =>')));
     expect(router, isNot(contains('Route.middleware(')));
+  });
+
+  test('makes a build.yaml with protos/** in the sources', () async {
+    await install(<String>[]);
+    String yaml = read('build.yaml');
+    expect(yaml, contains('    sources:\n      - lib/**\n'));
+    expect(yaml, contains('      - protos/**\n'));
+    expect(yaml, contains(r'      - $package$'));
+  });
+
+  test('adds protos/** to the sources of a build.yaml', () async {
+    File('${root.path}/build.yaml').writeAsStringSync(
+      'targets:\n  \$default:\n    sources:\n      - lib/**\n'
+      '    builders:\n      a:\n        enabled: false\n',
+    );
+    await install(<String>[]);
+    expect(
+      read('build.yaml'),
+      'targets:\n  \$default:\n    sources:\n      - protos/**\n'
+      '      - lib/**\n    builders:\n      a:\n        enabled: false\n',
+    );
+  });
+
+  test('a build.yaml with no sources list is kept, the summary says what to '
+      'add', () async {
+    File('${root.path}/build.yaml').writeAsStringSync('targets: {}\n');
+    List<String> out = <String>[];
+    await runZoned(
+      () => install(<String>[]),
+      zoneSpecification: ZoneSpecification(
+        print: (Zone self, ZoneDelegate parent, Zone zone, String line) =>
+            out.add(line),
+      ),
+    );
+    expect(read('build.yaml'), 'targets: {}\n');
+    expect(out.join('\n'), contains('Add `protos/**`'));
+  });
+
+  test('keeps a build.yaml when lib/generated has protoc code', () async {
+    Directory('${root.path}/lib/generated').createSync(recursive: true);
+    File(
+      '${root.path}/lib/generated/greeter.pb.dart',
+    ).writeAsStringSync("import 'package:protobuf/protobuf.dart' as \$pb;\n");
+    List<String> out = <String>[];
+    await runZoned(
+      () => install(<String>[]),
+      zoneSpecification: ZoneSpecification(
+        print: (Zone self, ZoneDelegate parent, Zone zone, String line) =>
+            out.add(line),
+      ),
+    );
+    expect(File('${root.path}/build.yaml').existsSync(), isFalse);
+    expect(out.join('\n'), contains('has code from protoc'));
+    expect(out.join('\n'), isNot(contains('The same build_runner run')));
+  });
+
+  test('a \$default with no sources keeps the other targets', () async {
+    String yaml =
+        'targets:\n  \$default:\n    builders:\n      a:\n        enabled: false\n'
+        '  other:\n    sources:\n      - a/**\n';
+    File('${root.path}/build.yaml').writeAsStringSync(yaml);
+    await install(<String>[]);
+    expect(read('build.yaml'), yaml);
+  });
+
+  test('changes only the sources of the \$default target', () async {
+    String yaml =
+        'targets:\n  other:\n    sources:\n      - a/**\n'
+        '  \$default:\n    sources:\n      - lib/**\n';
+    File('${root.path}/build.yaml').writeAsStringSync(yaml);
+    await install(<String>[]);
+    expect(
+      read('build.yaml'),
+      'targets:\n  other:\n    sources:\n      - a/**\n'
+      '  \$default:\n    sources:\n      - protos/**\n      - lib/**\n',
+    );
   });
 
   test('adds APP_HTTP2 to .env and .env.example', () async {
@@ -111,6 +183,8 @@ void main() {
     String text = out.join('\n');
     expect(text, contains('created  protos/greeter.proto'));
     expect(text, contains('created  lib/routes/grpc.dart'));
+    expect(text, contains('created  build.yaml'));
+    expect(text, isNot(contains('protoc')));
     expect(text, contains('added    APP_HTTP2 to .env.example, .env'));
     expect(text, contains('Next steps:'));
     expect(text, contains('http2: true'));

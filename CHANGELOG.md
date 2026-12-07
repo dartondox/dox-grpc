@@ -1,5 +1,11 @@
 ## Unreleased
 
+- New: a build_runner builder makes the Dart code of `protos/**.proto` in `lib/generated/`. The file names, the class names and the method names are the same as the names that `protoc` gives. An app opts in with `protos/**` in the sources of its `build.yaml`. You do not need `protoc` or `package:protobuf`. See "Write a service" in the README for the limits.
+- New: the generated messages implement `DoxMessage`. They know their size and write their bytes into one buffer, with no copy.
+- New: the generated unary methods use `DoxUnaryMethod`. A handler can give the answer directly (`FutureOr`). A unary call that comes whole on `dox_http_server` runs the handler immediately, with no stream and no `Future`. On a local test with 2 server cores, a unary call went from approximately 523,000 to 1,200,000 calls a second.
+- New: the well-known types (`empty`, `timestamp`, `duration`, `wrappers`, `field_mask`, `struct`, `any`) are in `package:dox_grpc/protobuf/google/protobuf/`.
+- Changed: `dox grpc:install` adds `protos/**` to the `build.yaml` sources, and makes a `build.yaml` if there is none. It does not add `grpc` and `protobuf` any more. The next steps use build_runner, not `protoc`.
+
 - Faster: a unary call that came whole reads its one message in place. It makes no message reader and no frame queue.
 - Faster: the call gets the end of the client from `GrpcStream.onGone()`, with no `Future`.
 - Faster: the route of a service keeps its paths (`Route.rememberPaths()`), so the router finds the method with no scan.

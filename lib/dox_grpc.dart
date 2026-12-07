@@ -9,4 +9,6 @@ export 'src/grpc.dart' show Grpc;
 export 'src/grpc_options.dart';
 export 'src/grpc_status.dart';
 export 'src/health_service.dart';
+export 'src/pb/pb.dart';
+export 'src/unary_lane.dart' show DoxUnaryMethod;
 export 'src/wire.dart' show GrpcWire;

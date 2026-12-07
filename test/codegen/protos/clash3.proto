@@ -1,0 +1,14 @@
+// proto3: plain fields (no presence) with names of generated locals
+syntax = "proto3";
+
+package dox.codegen.clash3;
+
+message Clash3 {
+  int32 n = 1;
+  int32 at = 2;
+  string out = 3;
+  int32 other = 4;
+  int32 encode = 5;
+  bytes bytes = 6;
+  int32 into = 7;
+}

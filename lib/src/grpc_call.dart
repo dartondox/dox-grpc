@@ -7,6 +7,8 @@ import 'package:dox_core/dox_core.dart';
 import 'package:dox_grpc/src/generated/google/rpc/status.pb.dart' as rpc;
 import 'package:dox_grpc/src/grpc.dart';
 import 'package:dox_grpc/src/grpc_options.dart';
+import 'package:dox_grpc/src/pb/pb.dart';
+import 'package:dox_grpc/src/unary_lane.dart';
 import 'package:dox_grpc/src/grpc_status.dart';
 import 'package:dox_grpc/src/idle_watch.dart';
 import 'package:dox_grpc/src/wire.dart';
@@ -166,7 +168,9 @@ class GrpcCall extends IdleEntry implements ServiceCall {
   InternetAddress? get remoteAddress => _stream.remoteAddress;
 
   /// Runs the call. Completes when it ended.
-  Future<void> run() {
+  /// [body]: the whole body when the caller read it already (a unary
+  /// call whose body came after its head), else the stream gives it.
+  Future<void> run({Uint8List? body}) {
     HttpHeaders requestHeaders = _stream.requestHeaders;
     _gzipResponses =
         _options.gzipResponses &&
@@ -211,7 +215,7 @@ class GrpcCall extends IdleEntry implements ServiceCall {
     }
 
     _touch();
-    Uint8List? whole = _stream.wholeBody;
+    Uint8List? whole = body ?? _stream.wholeBody;
     if (whole != null && !method.streamingRequest) {
       // The usual unary call: the body came whole with the request. No
       // body stream, the handler starts now.
@@ -549,7 +553,9 @@ class GrpcCall extends IdleEntry implements ServiceCall {
     ServiceMethod<dynamic, dynamic> method = _method!;
     List<int> bytes;
     try {
-      bytes = method.serialize(message);
+      bytes = message is DoxMessage
+          ? UnaryLane.bytesOf(message)
+          : method.serialize(message);
     } catch (error, stackTrace) {
       _endWith(_toException(error, stackTrace));
       return;
@@ -674,7 +680,7 @@ class GrpcCall extends IdleEntry implements ServiceCall {
       // the usual end: no map to build
       _status = _okStatus;
     } else {
-      _status = _statusOf(error, custom, extra);
+      _status = statusOf(error, custom, extra);
     }
     if (_canceled) {
       // past the deadline (or idle): the status waits for the handler, so
@@ -690,7 +696,8 @@ class GrpcCall extends IdleEntry implements ServiceCall {
     'grpc-status': '0',
   };
 
-  Map<String, String> _statusOf(
+  /// the status trailers of [error], after [custom] and [extra]
+  static Map<String, String> statusOf(
     GrpcException error,
     Map<String, String>? custom,
     Map<String, String>? extra,

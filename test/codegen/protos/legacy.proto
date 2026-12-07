@@ -1,0 +1,20 @@
+// proto2: presence on every field, defaults, unpacked repeats
+syntax = "proto2";
+
+package dox.codegen.legacy;
+
+enum Level {
+  LOW = 1;
+  HIGH = 2;
+}
+
+message Legacy {
+  optional int32 count = 1 [default = 7];
+  required string name = 2;
+  optional Level level = 3;
+  optional double ratio = 4 [default = 1.5];
+  repeated int32 values = 5;
+  repeated int32 packed_values = 6 [packed = true];
+  optional string quote = 7 [default = "it's $5"];
+  optional bool flag = 8 [default = true];
+}
