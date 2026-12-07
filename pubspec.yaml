@@ -1,6 +1,6 @@
 name: dox_grpc
 description: "gRPC server for the Dox framework. Serve protoc-generated services on the HTTP/2 server of Dox, with Dox middleware."
-version: 0.0.4
+version: 0.0.5
 repository: https://github.com/dartondox/dox-grpc
 homepage: https://dartondox.dev
 
@@ -10,14 +10,14 @@ environment:
 dependencies:
   build: ^5.0.0
   dart_style: ^3.1.14
-  dox_annotation: ^3.2.2
-  dox_core: ^3.2.12
+  dox_annotation: ^3.2.3
+  dox_core: ^3.2.13
   grpc: ^5.2.0
   protobuf: ^6.1.0
 
 dev_dependencies:
   fixnum: ^1.1.0
-  dox_http_server: ^0.0.1
+  dox_http_server: ^0.0.2
   http2: ^2.3.1
   lints: ^6.1.0
   test: ^1.33.0

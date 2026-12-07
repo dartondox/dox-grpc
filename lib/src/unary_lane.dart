@@ -61,8 +61,31 @@ final class UnaryBody extends IdleEntry {
     return _done.future;
   }
 
+  /// the first 5 bytes: the frame head, for the size check
+  final Uint8List _head = Uint8List(5);
+  int _size = 0;
+
   void _part(Uint8List part) {
+    if (_done.isCompleted) return;
     touched = true;
+    for (int i = 0; i < part.length && _size + i < 5; i++) {
+      _head[_size + i] = part[i];
+    }
+    _size += part.length;
+    // like GrpcMessageReader: a message over the limit is refused before
+    // it is read, and the body never grows past one message of the limit
+    int max = _options.maxReceiveMessageSize;
+    if (_size >= 5) {
+      int length = _head[1] << 24 | _head[2] << 16 | _head[3] << 8 | _head[4];
+      if (length > max || _size > 5 + max) {
+        return _refuse(
+          GrpcException(
+            GrpcStatus.resourceExhausted,
+            'Received message larger than max ($length vs. $max)',
+          ),
+        );
+      }
+    }
     _parts.add(part);
   }
 
@@ -81,16 +104,21 @@ final class UnaryBody extends IdleEntry {
 
   void _onIdle() {
     if (_done.isCompleted) return;
-    _done.complete(null);
-    _body?.cancel();
-    Map<String, String> status = GrpcCall.statusOf(
+    _refuse(
       GrpcException(
         GrpcStatus.deadlineExceeded,
         'No message for ${_options.idleTimeout!.inSeconds} s (idle timeout)',
       ),
-      null,
-      null,
     );
+  }
+
+  /// ends the call with [error] as a trailers-only answer
+  void _refuse(GrpcException error) {
+    IdleWatch.remove(this);
+    _done.complete(null);
+    _body?.cancel();
+    _parts.clear();
+    Map<String, String> status = GrpcCall.statusOf(error, null, null);
     try {
       // a trailers-only answer
       _stream.start(HttpStatus.ok);

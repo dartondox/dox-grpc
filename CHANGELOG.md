@@ -1,4 +1,4 @@
-## Unreleased
+## 0.0.5
 
 - New: a build_runner builder makes the Dart code of `protos/**.proto` in `lib/generated/`. The file names, the class names and the method names are the same as the names that `protoc` gives. An app opts in with `protos/**` in the sources of its `build.yaml`. You do not need `protoc` or `package:protobuf`. See "Write a service" in the README for the limits.
 - New: the generated messages implement `DoxMessage`. They know their size and write their bytes into one buffer, with no copy.
@@ -9,7 +9,8 @@
 - Faster: a unary call that came whole reads its one message in place. It makes no message reader and no frame queue.
 - Faster: the call gets the end of the client from `GrpcStream.onGone()`, with no `Future`.
 - Faster: the route of a service keeps its paths (`Route.rememberPaths()`), so the router finds the method with no scan.
-- This needs the next dox_core and dox_annotation.
+- Fixed: a unary call whose body comes after its head refuses a message over `maxReceiveMessageSize` with `RESOURCE_EXHAUSTED` as soon as the frame head says so. Before this fix, the call read the whole body, and on a server with a smaller `maxBodySize` the client got HTTP `413` (gRPC `UNKNOWN`).
+- This needs dox_core 3.2.13 and dox_annotation 3.2.3.
 
 ## 0.0.4
 
