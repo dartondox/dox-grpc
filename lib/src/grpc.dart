@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_core/router/route_data.dart';
@@ -6,6 +7,7 @@ import 'package:dox_core/server/dox_server.dart';
 import 'package:dox_grpc/src/grpc_call.dart';
 import 'package:dox_grpc/src/grpc_options.dart';
 import 'package:dox_grpc/src/grpc_status.dart';
+import 'package:dox_grpc/src/unary_lane.dart';
 import 'package:dox_grpc/src/wire.dart';
 import 'package:grpc/grpc.dart' show GrpcError;
 import 'package:grpc/service_api.dart';
@@ -129,8 +131,9 @@ class GrpcServiceRoute {
   final Service service;
   final GrpcOptions options;
 
-  /// Completes when the call ended. The call sends the answer itself.
-  Future<void> handle(DoxRequest req) {
+  /// Completes when the call ended (null: it ended at once). The call
+  /// sends the answer itself.
+  Future<void>? handle(DoxRequest req) {
     HttpRequest raw = req.httpRequest;
     // Dox parsed the content type already: no second header lookup
     if (!isGrpcContentType(req.contentType)) {
@@ -147,16 +150,69 @@ class GrpcServiceRoute {
       return Future<void>.value();
     }
     Object? name = req.param['method'];
-    GrpcCall call = GrpcCall(
+    ServiceMethod<dynamic, dynamic>? method = name is String
+        ? service.$lookupMethod(name)
+        : null;
+    if (method != null && UnaryLane.fits(stream, method, options)) {
+      Uint8List? whole = stream.wholeBody;
+      if (whole == null) return _readThenRun(raw, stream, method);
+      return _unary(raw, stream, method, whole);
+    }
+    return _call(raw, stream, method).run();
+  }
+
+  /// a unary call whose body comes after its head: read it, then run
+  Future<void> _readThenRun(
+    HttpRequest raw,
+    GrpcStream stream,
+    ServiceMethod<dynamic, dynamic> method,
+  ) async {
+    Uint8List? body = await UnaryBody(stream, options).read();
+    if (body == null) {
+      // the client left (or was idle, and got its status): nothing more
+      try {
+        stream.end();
+      } catch (_) {
+        // the stream ended already
+      }
+      return;
+    }
+    await _unary(raw, stream, method, body);
+  }
+
+  /// the lane for one plain message, else the usual path with [whole]
+  Future<void>? _unary(
+    HttpRequest raw,
+    GrpcStream stream,
+    ServiceMethod<dynamic, dynamic> method,
+    Uint8List whole,
+  ) {
+    Uint8List? message = UnaryLane.messageOf(whole, options);
+    if (message == null) return _call(raw, stream, method).run(body: whole);
+    return UnaryLane(
       stream,
       service,
-      name is String ? service.$lookupMethod(name) : null,
+      options,
+      Dox().config.exceptionHandler,
+      raw,
+      showErrors(),
+    ).run(method, message);
+  }
+
+  GrpcCall _call(
+    HttpRequest raw,
+    GrpcStream stream,
+    ServiceMethod<dynamic, dynamic>? method,
+  ) {
+    return GrpcCall(
+      stream,
+      service,
+      method,
       options,
       errors: Dox().config.exceptionHandler,
       request: raw,
       debug: showErrors(),
     );
-    return call.run();
   }
 
   static void _reject(HttpRequest raw, GrpcStream? stream) {

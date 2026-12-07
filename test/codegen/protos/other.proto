@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package dox.codegen.other;
+
+message Other {
+  string note = 1;
+  repeated int64 ids = 2;
+}

@@ -1,0 +1,63 @@
+// proto2: field names that clash with the generated code, defaults with
+// escapes, octal and exponents, and a message field that comes twice
+syntax = "proto2";
+
+package dox.codegen.edge;
+
+message Clash {
+  optional int32 n = 1;
+  optional int32 at = 2;
+  optional string out = 3;
+  optional int32 other = 4;
+  optional int32 encode = 5;
+  optional int32 decode = 6;
+  optional int32 tag = 7;
+  optional Clash m = 8;
+  repeated int32 r = 9;
+}
+
+message Plain3 {
+  optional string text = 1;
+}
+
+message Defaults {
+  optional string text = 1 [default = "a\nb\t'c' \x41\101\0 $x"];
+  optional int32 octal = 2 [default = 010];
+  optional int32 hex = 3 [default = -0x10];
+  optional double big = 4 [default = 1E5];
+  optional float small = 5 [default = -2.5e-3];
+  optional int64 min = 6 [default = -9223372036854775808];
+  optional uint64 max = 7 [default = 18446744073709551615];
+  optional double dot = 8 [default = 5.];
+  optional bytes raw = 9 [default = "a\001\xff"];
+  optional string uni = 10 [default = "\u00fc\U0001F600"];
+}
+
+enum Member {
+  values = 0;
+  name = 1;
+  value = 2;
+  valueOf = 3;
+}
+
+message Methods {
+  optional int32 x = 1;
+  optional int32 has_x = 2;
+  optional int32 clear_x = 3;
+  optional Methods y = 4;
+  optional int32 ensure_y = 5;
+  oneof pick {
+    int32 values = 6;
+    int32 which_pick = 7;
+  }
+  optional Member member = 8 [default = value];
+}
+
+message Wrap {
+  optional Plain3 a = 1;
+  repeated int32 list = 2;
+  oneof pick {
+    Plain3 b = 3;
+    int32 c = 4;
+  }
+}

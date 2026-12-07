@@ -1,0 +1,14 @@
+builders:
+  # protos/**.proto to lib/generated/**.pb.dart (and .pbenum.dart,
+  # .pbgrpc.dart), like protoc. An app opts in: protos/** in the sources
+  # of its build.yaml (`dox grpc:install` adds it).
+  proto:
+    import: "package:dox_grpc/builder.dart"
+    builder_factories: ["doxProtoBuilder"]
+    build_extensions:
+      "protos/{{}}.proto":
+        - "lib/generated/{{}}.pb.dart"
+        - "lib/generated/{{}}.pbenum.dart"
+        - "lib/generated/{{}}.pbgrpc.dart"
+    auto_apply: dependents
+    build_to: source
