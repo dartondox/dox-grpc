@@ -61,8 +61,11 @@ abstract final class Pb {
   @pragma('vm:never-inline')
   static Uint8List _encoded(String s) {
     if (identical(s, _text)) return _textBytes;
+    // Encode first: when it throws (no memory), the slot must not have this
+    // text with the bytes of another one.
+    Uint8List bytes = DoxUtf8.encode(s);
     _text = s;
-    return _textBytes = DoxUtf8.encode(s);
+    return _textBytes = bytes;
   }
 
   /// the UTF-8 size of [s]. A lone surrogate counts as
