@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:dox_convert/dox_utf8.dart';
+
 /// A protobuf message that the Dox generator made: it knows its size and
 /// writes its bytes in place. An answer frame is one buffer, with no
 /// writer and no copy.
@@ -45,10 +47,32 @@ abstract final class Pb {
 
   static int unzigzag(int v) => (v >>> 1) ^ -(v & 1);
 
-  /// the UTF-8 size of [s], with no new list. A lone surrogate counts as
+  /// From this length, [DoxUtf8] is faster than the loops here, also with
+  /// the copy of its bytes into the message. Shorter text stays with the
+  /// loops: a faster way for ASCII made other short text up to 15% slower.
+  static const int _long = 64;
+
+  /// The text of the last [utf8Size] and its bytes, for the [string] after
+  /// it. [string] lets go of them.
+  static String? _text;
+  static Uint8List _textBytes = _none;
+  static final Uint8List _none = Uint8List(0);
+
+  @pragma('vm:never-inline')
+  static Uint8List _encoded(String s) {
+    if (identical(s, _text)) return _textBytes;
+    // Encode first: when it throws (no memory), the slot must not have this
+    // text with the bytes of another one.
+    Uint8List bytes = DoxUtf8.encode(s);
+    _text = s;
+    return _textBytes = bytes;
+  }
+
+  /// the UTF-8 size of [s]. A lone surrogate counts as
   /// U+FFFD (3 bytes), like `utf8.encode`.
   static int utf8Size(String s) {
     int n = s.length;
+    if (n >= _long) return _encoded(s).length;
     int size = n;
     for (int i = 0; i < n; i++) {
       int c = s.codeUnitAt(i);
@@ -122,10 +146,19 @@ abstract final class Pb {
     return fixed64(out, at, _scratch.getInt64(0, Endian.little));
   }
 
+  @pragma('vm:never-inline')
+  static int _putLong(Uint8List out, int at, String s, int size) {
+    out.setRange(at, at + size, _encoded(s));
+    _text = null;
+    _textBytes = _none;
+    return at + size;
+  }
+
   /// the length (from [utf8Size]) and the UTF-8 bytes of [s]
   static int string(Uint8List out, int at, String s, int size) {
     at = varint(out, at, size);
     int n = s.length;
+    if (n >= _long) return _putLong(out, at, s, size);
     for (int i = 0; i < n; i++) {
       int c = s.codeUnitAt(i);
       if (c < 0x80) {
@@ -242,6 +275,9 @@ final class PbReader {
 
   final Uint8List _b;
 
+  /// From this size, [DoxUtf8] reads a text faster than the SDK.
+  static const int _long = 64;
+
   /// where the next read starts
   int at = 0;
 
@@ -337,7 +373,9 @@ final class PbReader {
     int from = at;
     at += n;
     try {
-      return const Utf8Decoder().convert(_b, from, at);
+      return n < _long
+          ? const Utf8Decoder().convert(_b, from, at)
+          : DoxUtf8.decode(Uint8List.sublistView(_b, from, at));
     } on FormatException {
       throw const PbFormatException('A string is not UTF-8');
     }
