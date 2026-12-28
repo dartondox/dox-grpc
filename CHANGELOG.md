@@ -1,7 +1,8 @@
-## Unreleased
+## 0.1.0
 
 - Faster: a `string` field of 64 characters or more uses the UTF-8 code of `dox_convert`. On a local test of the message code (Linux, AOT), a message with ASCII fields of 1,000 characters is 4 to 8 times faster to write. It is approximately 5 times faster to read. Shorter text uses the same code as before. It is not necessary to generate the code of an app again.
 - This package now depends on `dox_convert`.
+- To get this version, change the constraint in your `pubspec.yaml` to `dox_grpc: ^0.1.0`. The constraint `^0.0.5` does not accept it.
 
 ## 0.0.5
 
